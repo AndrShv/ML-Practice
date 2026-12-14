@@ -1,16 +1,47 @@
-# This is a sample Python script.
+import asyncio
+from typing import Annotated
+from typing_extensions import TypedDict
 
-# Press ⌃R to execute it or replace it with your code.
-# Press Double ⇧ to search everywhere for classes, files, tool windows, actions, and settings.
+from langgraph.constants import START, END
+from langgraph.graph import StateGraph
+from langgraph.graph.message import add_messages
+from langchain.chat_models import init_chat_model
+
+from workspace import key_validator
+
+MODEL = "google_genai:gemini-3.5-flash-lite"
+
+obtained_key = key_validator.check_key()
+llm = init_chat_model(
+    MODEL,
+    api_key=obtained_key,
+)
 
 
-def print_hi(name):
-    # Use a breakpoint in the code line below to debug your script.
-    print(f'Hi, {name}')  # Press ⌘F8 to toggle the breakpoint.
+class State(TypedDict):
+    messages: Annotated[list, add_messages]
 
 
-# Press the green button in the gutter to run the script.
-if __name__ == '__main__':
-    print_hi('PyCharm')
+async def chat_bot(state: State):
+    response = await llm.ainvoke(state["messages"])
+    return {"messages": [response]}
 
-# See PyCharm help at https://www.jetbrains.com/help/pycharm/
+
+graph_builder = StateGraph(State)
+graph_builder.add_node("chat_bot", chat_bot)
+graph_builder.add_edge(START, "chat_bot")
+graph_builder.add_edge("chat_bot", END)
+
+graph = graph_builder.compile()
+
+
+async def main() -> None:
+    user_input = input("Enter your message: ")
+    state = await graph.ainvoke(
+        {"messages": [{"role": "user", "content": user_input}]}
+    )
+    print(state["messages"][-1].content)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
