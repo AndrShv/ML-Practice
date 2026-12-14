@@ -8,6 +8,7 @@ from langgraph.graph.message import add_messages
 from langchain.chat_models import init_chat_model
 
 from workspace import key_validator
+from workspace.answer_validator import extract_text
 
 MODEL = "google_genai:gemini-3.5-flash-lite"
 
@@ -40,8 +41,7 @@ async def main() -> None:
     state = await graph.ainvoke(
         {"messages": [{"role": "user", "content": user_input}]}
     )
-    print(state["messages"][-1].content)
-
+    print(extract_text(state["messages"][-1].content))
 
 if __name__ == "__main__":
     asyncio.run(main())
