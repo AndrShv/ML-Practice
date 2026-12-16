@@ -3,8 +3,8 @@ from typing import Any
 from workspace.dto.agent_dto import AgentState
 
 
-async def logical_agent(state: AgentState, llm: Any):
-    last_message = state["messages"][-1]
+async def logical_agent(specs: AgentState, llm: Any):
+    last_message = specs["messages"][-1]
     messages = [
         {
             "role": "system",

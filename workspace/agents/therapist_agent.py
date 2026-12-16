@@ -3,8 +3,8 @@ from typing import Any
 from workspace.dto.agent_dto import AgentState
 
 
-async def therapist_agent(state: AgentState, llm: Any):
-    last_msg = state["messages"][-1].content
+async def therapist_agent(specs: AgentState, llm: Any):
+    last_msg = specs["messages"][-1].content
     messages = [
         {
             "role": "system",

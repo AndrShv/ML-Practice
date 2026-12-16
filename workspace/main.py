@@ -5,6 +5,7 @@ from langchain.chat_models import init_chat_model
 from langgraph.constants import END, START
 from langgraph.graph import StateGraph
 from workspace import key_validator
+from workspace.agents.business_agent import business_agent
 from workspace.answer_validator import extract_text
 from workspace.agents.logical_agent import logical_agent
 from workspace.agents.therapist_agent import therapist_agent
@@ -19,7 +20,6 @@ llm = init_chat_model(
 )
 
 
-
 async def classify_message(specs: AgentState):
     last_msg = specs["messages"][-1].content
     classifier_llm = llm.with_structured_output(MessageClassifier)
@@ -28,9 +28,10 @@ async def classify_message(specs: AgentState):
             {
                 "role": "system",
                 "content": """Classify the user message as either:
-- 'emotional': if it asks for emotional support, therapy, deals with feelings, or personal problems
-- 'logical': if it asks for facts, information, logical analysis, or practical solutions
-""",
+            - 'emotional': if it asks for emotional support, therapy, deals with feelings, or personal problems
+            - 'logical': if it asks for facts, information, logical analysis, or practical solutions
+            - 'business': if it asks about building, validating, monetizing, marketing, managing, or scaling a business or startup
+            """,
             },
             {
                 "role": "user",
@@ -45,17 +46,17 @@ async def router(specs: AgentState):
     msg_type = specs.get("message_type") or "logical"
     if msg_type == "emotional":
         return {"next": "therapist"}
+    elif msg_type == "business":
+        return {"next": "business"}
     return {"next": "logical"}
-
-
-
-
 
 
 def define_agent(specs: AgentState) -> str:
     current_type = specs.get("next")
     if current_type == "logical":
         return "logical"
+    elif current_type == "business":
+        return "business"
     return "therapist"
 
 
@@ -64,6 +65,7 @@ graph_builder.add_node("classifier", classify_message)
 graph_builder.add_node("router", router)
 graph_builder.add_node("therapist", partial(therapist_agent, llm=llm))
 graph_builder.add_node("logical", partial(logical_agent, llm=llm))
+graph_builder.add_node("business", partial(business_agent, llm=llm))
 
 graph_builder.add_edge(START, "classifier")
 graph_builder.add_edge("classifier", "router")
@@ -73,10 +75,12 @@ graph_builder.add_conditional_edges(
     {
         "therapist": "therapist",
         "logical": "logical",
+        "business": "business"
     },
 )
 graph_builder.add_edge("therapist", END)
 graph_builder.add_edge("logical", END)
+graph_builder.add_edge("business", END)
 
 graph = graph_builder.compile()
 
