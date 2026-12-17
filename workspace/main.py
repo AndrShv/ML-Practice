@@ -4,7 +4,7 @@ from functools import partial
 from langchain.chat_models import init_chat_model
 from langgraph.constants import END, START
 from langgraph.graph import StateGraph
-from workspace import key_validator
+from workspace.scripts import key_validator
 from workspace.agents.business_agent import business_agent
 from workspace.answer_validator import extract_text
 from workspace.agents.logical_agent import logical_agent

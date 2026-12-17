@@ -5,7 +5,7 @@ from dotenv import load_dotenv
 
 
 def check_key() -> str:
-    base_dir = Path(__file__).resolve().parent
+    base_dir = Path(__file__).resolve().parent.parent
     env_path = base_dir / "proprts.env"
     if not env_path.exists():
         env_path = base_dir.parent / "proprts.env"
