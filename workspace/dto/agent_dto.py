@@ -25,8 +25,8 @@ class MessageClassifier(BaseModel):
     )
     reason: str = Field(
         ...,
-        min_length=10,
-        max_length=250,
+        min_length=1,
+        max_length=1024,
         description="A short explanation (1 sentence) why this category is chosen",
     )
 
@@ -35,14 +35,13 @@ class BusinessAdvice(BaseModel):
     action_steps: list[str] = Field(
         ...,
         min_length=1,
-        max_length=250,
+        max_length=10,
         description=("The certained steps in near future")
     )
 
-
-key_risks_in_actions: list[str] = Field(
-    ...,
-    min_length=1,
-    max_length=250,
-    description=("The major risks, where attention is mostly required")
-)
+    key_risks_in_actions: list[str] = Field(
+        ...,
+        min_length=1,
+        max_length=10,
+        description=("The major risks, where attention is mostly required")
+    )

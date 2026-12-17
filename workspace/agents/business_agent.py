@@ -14,7 +14,7 @@ async def business_agent(specs: AgentState, advice: type[BusinessAdvice], llm):
         },
         {"role": "user", "content": last_message.content},
     ]
-    reply = BusinessAdvice = await ai_request.ainvoke(messages)
+    reply: BusinessAdvice = await ai_request.ainvoke(messages)
     steps_text = "\n".join(f"- {step}" for step in reply.action_steps)
     risks_text = "\n".join(f"- {risk}" for risk in reply.key_risks_in_actions)
     formatted_response = (
