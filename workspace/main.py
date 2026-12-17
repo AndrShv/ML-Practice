@@ -9,7 +9,7 @@ from workspace.agents.business_agent import business_agent
 from workspace.answer_validator import extract_text
 from workspace.agents.logical_agent import logical_agent
 from workspace.agents.therapist_agent import therapist_agent
-from workspace.dto.agent_dto import AgentState, MessageClassifier
+from workspace.dto.agent_dto import AgentState, MessageClassifier, BusinessAdvice
 
 MODEL = "google_genai:gemini-3.5-flash-lite"
 
@@ -61,11 +61,11 @@ def define_agent(specs: AgentState) -> str:
 
 
 graph_builder = StateGraph(AgentState)
-graph_builder.add_node("classifier", classify_message)
-graph_builder.add_node("router", router)
+graph_builder.add_node("classifier", partial(classify_message))
+graph_builder.add_node("router", partial(router))
 graph_builder.add_node("therapist", partial(therapist_agent, llm=llm))
 graph_builder.add_node("logical", partial(logical_agent, llm=llm))
-graph_builder.add_node("business", partial(business_agent, llm=llm))
+graph_builder.add_node("business", partial(business_agent, advice=BusinessAdvice, llm=llm))
 
 graph_builder.add_edge(START, "classifier")
 graph_builder.add_edge("classifier", "router")
