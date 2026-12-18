@@ -1,3 +1,4 @@
+from functools import partial
 from typing import TypedDict, Annotated, Literal
 
 from langchain_core.messages import BaseMessage, AIMessage
@@ -18,7 +19,7 @@ class ModelState(TypedDict):
 
 
 class MessageClassifier(BaseModel):
-    msg_type: list[CostTask] = Field(
+    tasks: list[CostTask] = Field(
         default_factory=list,
         description=(
             "One or more cost calculations requested by the user. "
@@ -37,9 +38,7 @@ async def calc_stay_cost(nights: int, price_per_night: float) -> float:
 
 
 @tool
-async def calc_transport_cost(
-    people: int, ticket_price_per_person: float, extra_fees: float = 0.0
-) -> float:
+async def calc_transport_cost(people: int, ticket_price_per_person: float, extra_fees: float = 0.0) -> float:
     """Calculate transport cost from passenger count, ticket price, and optional extra fees."""
     if people <= 0 or ticket_price_per_person < 0 or extra_fees < 0:
         raise ValueError("Invalid transport parameters")
@@ -110,9 +109,9 @@ def build_graph(llm, checkpointer=None):
         }
 
     graph = StateGraph(ModelState)
-    graph.add_node("agent", build_agent)
+    graph.add_node("agent", partial(build_agent))
     graph.add_node("tools", ToolNode(TOOLS))
-    graph.add_node("classifier", classify_msg)
+    graph.add_node("classifier", partial(classify_msg))
 
 
     graph.add_edge(START, "classifier")
