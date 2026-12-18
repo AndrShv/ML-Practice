@@ -2,17 +2,21 @@ from typing import TypedDict, Annotated, Literal
 
 from langchain_core.messages import BaseMessage, AIMessage
 from langchain_core.tools import tool
+from langgraph.checkpoint.memory import MemorySaver
+from langgraph.constants import START, END
 from langgraph.graph import add_messages, StateGraph
+from langgraph.prebuilt import ToolNode, tools_condition
 from pydantic import BaseModel, Field
 
 MODEL = "google_genai:gemini-3.5-flash-lite"
+CostTask = Literal["stay_cost", "daily_food_cost", "transport_cost"]
 
 
 class ModelState(TypedDict):
     messages: Annotated[list[BaseMessage], add_messages]
+    tasks: list[CostTask]
 
 
-CostTask = Literal["stay_cost", "daily_food_cost", "transport_cost"]
 class MessageClassifier(BaseModel):
     msg_type: list[CostTask] = Field(
         default_factory=list,
@@ -26,25 +30,27 @@ class MessageClassifier(BaseModel):
 
 @tool
 async def calc_stay_cost(nights: int, price_per_night: float) -> float:
-    """Calculate the price for the hotel, counting the quantity of visitors, price per visitor and amount of nights"""
-    apartment_summary = nights * price_per_night
-    return apartment_summary
-
+    """Calculate the hotel cost for the given number of nights and price per night."""
+    if nights <= 0 or price_per_night < 0:
+        raise ValueError("nights must be positive and price_per_night non-negative")
+    return round(nights * price_per_night, 2)
 
 
 @tool
-async def calc_transport_cost(people: int, ticket_price_per_person: float, extra_fees: float = 0.0)->float:
-    """Calculate the price for the transport, counting the quantity of passengers, price per passenger and extra fees(depends on the region)"""
-    transport_cost = people * ticket_price_per_person + extra_fees
-    return transport_cost
-
-
+async def calc_transport_cost(
+    people: int, ticket_price_per_person: float, extra_fees: float = 0.0
+) -> float:
+    """Calculate transport cost from passenger count, ticket price, and optional extra fees."""
+    if people <= 0 or ticket_price_per_person < 0 or extra_fees < 0:
+        raise ValueError("Invalid transport parameters")
+    return round(people * ticket_price_per_person + extra_fees, 2)
 
 @tool
 async def calc_daily_food(people: int, days: int, daily_per_person: float) -> float:
-    """Calculate the price for the food, counting the quantity of visitors, price per visitor and days(+1 because we count night and breakfast)"""
-    food_cost = people * daily_per_person  * (days+1)
-    return food_cost
+    """Calculate total food cost for all people across days (+1 buffer day for check-in/out meals)."""
+    if people <= 0 or days <= 0 or daily_per_person < 0:
+        raise ValueError("Invalid food parameters")
+    return round(people * daily_per_person * (days + 1), 2)
 
 
 async def classify_msg(llm, state: ModelState):
@@ -77,7 +83,13 @@ TOOLS = [calc_stay_cost, calc_transport_cost, calc_daily_food]
 
 def build_graph(llm, checkpointer=None):
     llm_with_tools = llm.with_tools(TOOLS)
-    async def build_agent(state: ModelState):
+    async def build_agent(state: ModelState)->dict:
+        tasks = state["tasks"] or []
+        tasks_hint = (
+            f"Detected requested cost categories for this turn: {', '.join(tasks)}. "
+            if len(tasks) > 0
+            else "No specific cost category detected; inspect history or answer directly. "
+        )
         system = {
             "role": "system",
             "content": (
@@ -90,13 +102,28 @@ def build_graph(llm, checkpointer=None):
                 "At the end, show a short breakdown per category and the total cost."
             ),
         }
-        response_from_ai: AIMessage = await llm_with_tools.ainvoke([system, state["messages"]])
+        response_from_ai: AIMessage = await llm_with_tools.ainvoke(
+            [system, state["messages"]]
+        )
         return {
             "messages": [response_from_ai]
         }
 
     graph = StateGraph(ModelState)
-    graph.add_node()
+    graph.add_node("agent", build_agent)
+    graph.add_node("tools", ToolNode(TOOLS))
+    graph.add_node("classifier", classify_msg)
+
+
+    graph.add_edge(START, "classifier")
+    graph.add_edge("classifier", "agent")
+    graph.add_conditional_edges("agent", tools_condition, {
+        "tools":"tools",
+        END: END
+    })
+    graph.add_edge("tools", "agent")
+    return graph.compile(checkpointer=checkpointer or MemorySaver())
+
 
 
 
