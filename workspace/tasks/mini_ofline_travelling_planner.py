@@ -13,7 +13,6 @@ from pydantic import BaseModel, Field
 
 from workspace.answer_validator import extract_text
 from workspace.scripts import key_validator
-from workspace.scripts.key_validator import check_key
 
 MODEL = "google_genai:gemini-3.5-flash-lite"
 CostTask = Literal["stay_cost", "daily_food_cost", "transport_cost"]
@@ -160,17 +159,38 @@ async def main():
         "configurable": {"thread_id": "biz-thread-1"},
         "recursion_limit": 25,
     }
-    result = asyncio.gather(
-        output1(graph, config),
-        output2(graph, config)
-    )
+
+    await output1(graph, config)
+    await output2(graph, config)
+    while True:
+        user_input = input("Enter your message (or 'exit'): ").strip()
+        if not user_input:
+            continue
+        if user_input.lower() == "exit":
+            print("GoodBye")
+            break
+
+        specs = await graph.ainvoke(
+            {"messages": [HumanMessage(content=user_input)]},
+            config=config,
+        )
+        print(extract_text(specs["messages"][-1].content))
+
     snapshot = await graph.aget_state(config)
-    print("Сообщений в треде:", len(snapshot.values["messages"]))
+    print("Сообщений в треде:", len(snapshot.values.get("messages", [])))
     print("Следующий узел:", snapshot.next)
 
-    history = [s async for s in graph.aget_state_history(config)]
+    history = []
+    async for s in graph.aget_state_history(config):
+        history.append(s)
+
     if len(history) > 2:
         older = history[2]
+        for s in history:
+            if not s.next:
+                older = s
+                break
+
         fork_config = await graph.aupdate_state(
             older.config,
             {"messages": [HumanMessage(content="Пересчитай при марже 0.5 и CAC 840")]},
