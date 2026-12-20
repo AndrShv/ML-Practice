@@ -73,7 +73,10 @@ async def classify_msg(state: ModelState, llm):
                     "keep affected tasks or include all relevant ones."
                 ),
             },
-            {"role": "user", "content": last_msg},
+            {
+                "role": "user",
+                "content": last_msg
+            },
         ]
     )
     tasks = list(dict.fromkeys(result.tasks))

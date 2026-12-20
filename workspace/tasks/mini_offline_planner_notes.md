@@ -26,7 +26,7 @@
 3. `build_graph(llm, checkpointer=MemorySaver())`:
    - прикрепляет к LLM схемы 3 тулов через `llm.bind_tools(TOOLS)` → получаем `llm_with_tools`;
    - регистрирует 3 узла: `classifier`, `agent`, `tools`;
-   - соединяет их рёбрами:
+   - соединяет их:
      - `START` → `classifier`
      - `classifier` → `agent`
      - `agent` → (условие `tools_condition`) → либо `tools`, либо `END`
