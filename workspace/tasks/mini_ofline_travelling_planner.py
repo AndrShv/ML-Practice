@@ -1,13 +1,19 @@
+import asyncio
 from functools import partial
 from typing import TypedDict, Annotated, Literal
 
-from langchain_core.messages import BaseMessage, AIMessage
+from langchain.chat_models import init_chat_model
+from langchain_core.messages import BaseMessage, AIMessage, HumanMessage
 from langchain_core.tools import tool
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.constants import START, END
 from langgraph.graph import add_messages, StateGraph
 from langgraph.prebuilt import ToolNode, tools_condition
 from pydantic import BaseModel, Field
+
+from workspace.answer_validator import extract_text
+from workspace.scripts import key_validator
+from workspace.scripts.key_validator import check_key
 
 MODEL = "google_genai:gemini-3.5-flash-lite"
 CostTask = Literal["stay_cost", "daily_food_cost", "transport_cost"]
@@ -52,7 +58,7 @@ async def calc_daily_food(people: int, days: int, daily_per_person: float) -> fl
     return round(people * daily_per_person * (days + 1), 2)
 
 
-async def classify_msg(llm, state: ModelState):
+async def classify_msg(state: ModelState, llm):
     last_msg = state["messages"][-1].content
     classifier_llm = llm.with_structured_output(MessageClassifier)
     result: MessageClassifier = await classifier_llm.ainvoke(
@@ -81,18 +87,20 @@ TOOLS = [calc_stay_cost, calc_transport_cost, calc_daily_food]
 
 
 def build_graph(llm, checkpointer=None):
-    llm_with_tools = llm.with_tools(TOOLS)
-    async def build_agent(state: ModelState)->dict:
-        tasks = state["tasks"] or []
+    llm_with_tools = llm.bind_tools(TOOLS)
+
+    async def build_agent(state: ModelState) -> dict:
+        tasks = state.get("tasks") or []
         tasks_hint = (
             f"Detected requested cost categories for this turn: {', '.join(tasks)}. "
-            if len(tasks) > 0
+            if tasks
             else "No specific cost category detected; inspect history or answer directly. "
         )
         system = {
             "role": "system",
             "content": (
                 "You are a pragmatic trip budget planner. "
+                f"{tasks_hint}"
                 "Always call the available tools (calc_stay_cost, calc_transport_cost, calc_daily_food) "
                 "for all cost calculations instead of calculating in your head. "
                 "When parameters change in follow-up messages, reuse unchanged values from the conversation "
@@ -102,29 +110,75 @@ def build_graph(llm, checkpointer=None):
             ),
         }
         response_from_ai: AIMessage = await llm_with_tools.ainvoke(
-            [system, state["messages"]]
+            [system, *state["messages"]]
         )
-        return {
-            "messages": [response_from_ai]
-        }
+        return {"messages": [response_from_ai]}
 
     graph = StateGraph(ModelState)
-    graph.add_node("agent", partial(build_agent))
-    graph.add_node("tools", ToolNode(TOOLS))
-    graph.add_node("classifier", partial(classify_msg))
-
+    graph.add_node("classifier", partial(classify_msg, llm=llm))
+    graph.add_node("agent", build_agent)
+    graph.add_node("tools", ToolNode(TOOLS, handle_tool_errors=True))
 
     graph.add_edge(START, "classifier")
     graph.add_edge("classifier", "agent")
-    graph.add_conditional_edges("agent", tools_condition, {
-        "tools":"tools",
-        END: END
-    })
+    graph.add_conditional_edges("agent", tools_condition, {"tools": "tools", END: END})
     graph.add_edge("tools", "agent")
     return graph.compile(checkpointer=checkpointer or MemorySaver())
 
 
+async def output1(graph, config):
+    out1 = await graph.ainvoke(
+        {
+            "messages": [
+                HumanMessage(
+                    content="ARPU 120, gross margin 0.7, CAC 840. Какая окупаемость в месяцах?"
+                )
+            ]
+        },
+        config=config,
+    )
+    print("Ответ 1:", extract_text(out1["messages"][-1].content))
+
+async def output2(graph, config):
+    out2 = await graph.ainvoke(
+        {
+            "messages": [
+                HumanMessage(
+                    content="А если CAC вырастет до 1260?")
+            ]
+        },
+        config=config,
+    )
+    print("Ответ 2:", extract_text(out2["messages"][-1].content))
 
 
+async def main():
+    api_key = key_validator.check_key()
+    llm = init_chat_model(MODEL, api_key=api_key)
+    graph = build_graph(llm, checkpointer=MemorySaver())
+    config = {
+        "configurable": {"thread_id": "biz-thread-1"},
+        "recursion_limit": 25,
+    }
+    result = asyncio.gather(
+        output1(graph, config),
+        output2(graph, config)
+    )
+    snapshot = await graph.aget_state(config)
+    print("Сообщений в треде:", len(snapshot.values["messages"]))
+    print("Следующий узел:", snapshot.next)
 
+    history = [s async for s in graph.aget_state_history(config)]
+    if len(history) > 2:
+        older = history[2]
+        fork_config = await graph.aupdate_state(
+            older.config,
+            {"messages": [HumanMessage(content="Пересчитай при марже 0.5 и CAC 840")]},
+        )
+        branched = await graph.ainvoke(None, config=fork_config)
+        print("Ветка от прошлого шага:", extract_text(branched["messages"][-1].content))
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
 
