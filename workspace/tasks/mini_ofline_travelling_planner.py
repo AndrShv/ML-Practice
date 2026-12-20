@@ -122,7 +122,11 @@ def build_graph(llm, checkpointer=None):
     graph.add_edge("classifier", "agent")
     graph.add_conditional_edges("agent", tools_condition, {"tools": "tools", END: END})
     graph.add_edge("tools", "agent")
+
+    # checkpointer — хранилище снапшотов по (thread_id, checkpoint_id); держит память треда, историю и ветки.
+    # MemorySaver() — дефолтный fallback в RAM (пропадёт после выхода из процесса; в проде — Postgres/SQLite).
     return graph.compile(checkpointer=checkpointer or MemorySaver())
+
 
 
 async def output1(graph, config):
@@ -155,8 +159,10 @@ async def main():
     api_key = key_validator.check_key()
     llm = init_chat_model(MODEL, api_key=api_key)
     graph = build_graph(llm, checkpointer=MemorySaver())
-    config = {
-        "configurable": {"thread_id": "biz-thread-1"},
+    config = {   # config (с thread_id) — это как «ключ» к конкретному диалогу/истории
+        "configurable": {
+            "thread_id": "biz-thread-1"
+        },
         "recursion_limit": 25,
     }
 
@@ -176,19 +182,21 @@ async def main():
         )
         print(extract_text(specs["messages"][-1].content))
 
+
+    ## snapshot (StateSnapshot) — слепок состояния в конкретной точке: values (ModelState), next, config, метаданные.
     snapshot = await graph.aget_state(config)
     print("Сообщений в треде:", len(snapshot.values.get("messages", [])))
     print("Следующий узел:", snapshot.next)
 
     history = []
-    async for s in graph.aget_state_history(config):
-        history.append(s)
+    async for each_snapshot in graph.aget_state_history(config):
+        history.append(each_snapshot)
 
     if len(history) > 2:
         older = history[2]
-        for s in history:
-            if not s.next:
-                older = s
+        for each_snapshot in history:
+            if not each_snapshot.next:
+                older = each_snapshot
                 break
 
         fork_config = await graph.aupdate_state(
