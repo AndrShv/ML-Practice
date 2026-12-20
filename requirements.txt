@@ -1,3 +1,10 @@
 pandas
 numpy
 matplotlib
+scikit-learn
+langchain
+langchain-google-genai
+langgraph
+ipykernel
+dotenv
+pydantic
