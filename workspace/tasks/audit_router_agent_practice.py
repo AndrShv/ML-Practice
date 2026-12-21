@@ -18,5 +18,15 @@ validated_trips = sorted_trips[
     (sorted_trips["food_per_day"] >= 0)
     ]
 
-print(validated_trips.head())
+multiplier_eu_usa = 1.07
 
+validated_trips["currency"] = validated_trips["currency"].replace(
+    {
+        "USD":"EUR",
+        "N/A":None
+    }
+)
+transferable_columns =  ["hotel_per_night", "ticket_per_person", "food_per_day"]
+validated_trips[transferable_columns] = validated_trips[transferable_columns]*multiplier_eu_usa
+
+print(validated_trips[transferable_columns + ["currency"]].head())
