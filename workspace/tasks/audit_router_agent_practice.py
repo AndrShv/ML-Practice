@@ -1,11 +1,12 @@
 from functools import partial
 from pathlib import Path
 from typing import TypedDict, Annotated, Literal
-
 import numpy as np
 import pandas as pd
-from anthropic.types import system_message_param
-from langchain_core.messages import BaseMessage, AIMessage
+from langchain.chat_models import init_chat_model
+from langchain_core.messages import BaseMessage, HumanMessage, AIMessage
+from workspace.answer_validator import extract_text
+from workspace.scripts import key_validator
 from langchain_core.tools import tool
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.constants import START, END
@@ -29,7 +30,10 @@ validated_trips = sorted_trips[
     (sorted_trips["food_per_day"] >= 0)
     ]
 
-multiplier_eu_usa = 1.07
+RATES = {
+    "USD": 1.0,
+    "EUR": 1.1,
+}
 
 validated_trips["currency"] = validated_trips["currency"].replace(
     {
@@ -37,14 +41,14 @@ validated_trips["currency"] = validated_trips["currency"].replace(
         "N/A": None
     }
 )
+
+validated_trips["rate"] = validated_trips["currency"].map(RATES)
 transferable_columns = ["hotel_per_night", "ticket_per_person", "food_per_day"]
-validated_trips[transferable_columns] = validated_trips[transferable_columns] * multiplier_eu_usa
+# .mul(...) — это метод умножения в pandas (аналог знака *, но с возможностью указать направление).
+validated_trips[transferable_columns] = validated_trips[transferable_columns].mul(validated_trips["rate"], axis=0)
 
 # print(validated_trips[transferable_columns + ["currency"]].head())
-RATES = {
-    "USD": 1.0,
-    "EUR": 1.1
-}
+
 
 validated_trips["rate"] = validated_trips["currency"].map(RATES)
 validated_trips["stay_cost_usd"] = (
@@ -159,8 +163,22 @@ TASK_TO_TOOLS: dict[CostTasks, list] = {
 }
 
 
-def build_graph(llm, checkpointer=None):
-    llm_with_tools = llm.with_tools(TASK_TO_TOOLS)
+async def run_thread(graph, thread_id: str, prompt: str) -> tuple[str, str]:
+    config = {
+        "configurable": {"thread_id": thread_id},
+        "recursion_limit": 20,
+    }
+    result = await graph.ainvoke(
+        {
+            "messages": [HumanMessage(content=prompt)]
+        },
+        config=config,
+    )
+    return thread_id, extract_text(result["messages"][-1].content)
+
+
+def build_graph(llm, prompt: str, checkpointer):
+    llm_with_tools = llm.bind_tools(TASK_TO_TOOLS)
 
     async def build_agent(state: ModelState):
         tasks = state.get("tasks") or []
@@ -174,6 +192,7 @@ def build_graph(llm, checkpointer=None):
             "content": (
                 "You are a pragmatic trip budget planner. "
                 f"{tasks_hint}"
+                f"{prompt}"
                 "Always call the available tools (calc_stay_cost, calc_transport_cost, calc_daily_food) "
                 "for all cost calculations instead of calculating in your head. "
                 "When parameters change in follow-up messages, reuse unchanged values from the conversation "
@@ -190,16 +209,32 @@ def build_graph(llm, checkpointer=None):
         }
 
     graph = StateGraph(ModelState)
-    graph.add_node("classifier", partial(classify_msg, checkpointer=MemorySaver()))
+    graph.add_node("classifier", partial(classify_msg, llm=llm))
     graph.add_node("agent", partial(build_agent))
     graph.add_node("tools", ToolNode(TASK_TO_TOOLS, handle_tool_errors=True))
 
     graph.add_edge(START, "classifier")
     graph.add_edge("classifier", "agent")
-    graph.add_edge("agent", "tools")
-    graph.add_conditional_edges("tools", tools_condition, {
+    graph.add_conditional_edges("agent", tools_condition, {
         "tools": "tools",
         END: END
     })
     graph.add_edge("tools", "agent")
     return graph.compile(checkpointer=checkpointer or MemorySaver())
+
+
+async def main():
+    api_key = key_validator.check_key()
+    llm = init_chat_model(MODEL, api_key=api_key, timeout=30, max_retries=2)
+    shared_memory = MemorySaver()
+
+    budget_graph = build_graph(
+        llm,
+        "You are a strict trip budget planner. Always call tools and give a concise total.",
+        shared_memory,
+    )
+    luxury_graph = build_graph(
+        llm,
+        "You are a comfort-first travel planner. Always call tools, add a short note on comfort extras.",
+        shared_memory,
+    )
