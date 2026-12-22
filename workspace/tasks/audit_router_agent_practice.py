@@ -1,11 +1,16 @@
+from functools import partial
 from pathlib import Path
 from typing import TypedDict, Annotated, Literal
 
 import numpy as np
 import pandas as pd
-from langchain_core.messages import BaseMessage
+from anthropic.types import system_message_param
+from langchain_core.messages import BaseMessage, AIMessage
 from langchain_core.tools import tool
-from langgraph.graph import add_messages
+from langgraph.checkpoint.memory import MemorySaver
+from langgraph.constants import START, END
+from langgraph.graph import add_messages, StateGraph
+from langgraph.prebuilt import ToolNode, tools_condition
 from pydantic import BaseModel, Field
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
@@ -79,7 +84,6 @@ CostTasks = Literal["stay_cost", "daily_food_cost", "transport_cost"]
 status_for_audits = Literal["ok", "quarantine"]
 
 
-
 @tool
 async def calc_stay_cost(nights: int, price_per_night: float) -> float:
     """Calculate the hotel cost for the given number of nights and price per night."""
@@ -95,6 +99,7 @@ async def calc_transport_cost(people: int, ticket_price_per_person: float, extra
         raise ValueError("Invalid transport parameters")
     return round(people * ticket_price_per_person + extra_fees, 2)
 
+
 @tool
 async def calc_daily_food(people: int, days: int, daily_per_person: float) -> float:
     """Calculate total food cost for all people across days (+1 buffer day for check-in/out meals)."""
@@ -103,11 +108,38 @@ async def calc_daily_food(people: int, days: int, daily_per_person: float) -> fl
     return round(people * daily_per_person * (days + 1), 2)
 
 
+async def classify_msg(state: ModelState, llm):
+    last_msg = state["messages"][-1].content
+    classifier_llm = llm.with_structured_output(MessageClassifier)
+    result: MessageClassifier = await classifier_llm.ainvoke(
+        [
+            {
+                "role": "system",
+                "content": (
+                    "Select all relevant cost tasks from the message:\n"
+                    "- stay_cost: hotel, nights, rooms\n"
+                    "- daily_food_cost: meals, food per day\n"
+                    "- transport_cost: flights, tickets, transfers, fees\n"
+                    "If the user modifies previous trip parameters (e.g. 'now 3 people'), "
+                    "keep affected tasks or include all relevant ones."
+                ),
+            },
+            {
+                "role": "user",
+                "content": last_msg
+            },
+        ]
+    )
+    tasks = list(dict.fromkeys(result.tasks))
+    return {"tasks": tasks}
+
+
 class ModelState(TypedDict):
     messages: Annotated[list[BaseMessage], add_messages]
     tasks: list[CostTasks]
     trip_id: str
     audit_status: list[status_for_audits]
+
 
 class MessageClassifier(BaseModel):
     tasks: list[CostTasks] = Field(
@@ -120,10 +152,54 @@ class MessageClassifier(BaseModel):
     reason: str = Field(..., max_length=300)
 
 
-
 TASK_TO_TOOLS: dict[CostTasks, list] = {
     "stay_cost": [calc_stay_cost],
     "transport_cost": [calc_transport_cost],
     "daily_food_cost": [calc_daily_food],
 }
 
+
+def build_graph(llm, checkpointer=None):
+    llm_with_tools = llm.with_tools(TASK_TO_TOOLS)
+
+    async def build_agent(state: ModelState):
+        tasks = state.get("tasks") or []
+        tasks_hint = (
+            f"Detected requested cost categories for this turn: {', '.join(tasks)}. "
+            if tasks
+            else "No specific cost category detected; inspect history or answer directly. "
+        )
+        system = {
+            "role": "system",
+            "content": (
+                "You are a pragmatic trip budget planner. "
+                f"{tasks_hint}"
+                "Always call the available tools (calc_stay_cost, calc_transport_cost, calc_daily_food) "
+                "for all cost calculations instead of calculating in your head. "
+                "When parameters change in follow-up messages, reuse unchanged values from the conversation "
+                "history and recalculate affected parts with tools. "
+                "If a tool returns an error, explain it clearly and ask for corrected inputs. "
+                "At the end, show a short breakdown per category and the total cost."
+            ),
+        }
+        response_from_ai: AIMessage = llm_with_tools.ainvoke(
+            [system, *state["messages"]],
+        )
+        return {
+            "messages": [response_from_ai]
+        }
+
+    graph = StateGraph(ModelState)
+    graph.add_node("classifier", partial(classify_msg, checkpointer=MemorySaver()))
+    graph.add_node("agent", partial(build_agent))
+    graph.add_node("tools", ToolNode(TASK_TO_TOOLS, handle_tool_errors=True))
+
+    graph.add_edge(START, "classifier")
+    graph.add_edge("classifier", "agent")
+    graph.add_edge("agent", "tools")
+    graph.add_conditional_edges("tools", tools_condition, {
+        "tools": "tools",
+        END: END
+    })
+    graph.add_edge("tools", "agent")
+    return graph.compile(checkpointer=checkpointer or MemorySaver())
