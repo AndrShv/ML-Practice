@@ -1,3 +1,4 @@
+import asyncio
 from functools import partial
 from pathlib import Path
 from typing import TypedDict, Annotated, Literal
@@ -81,7 +82,7 @@ grouped_data = (validated_trips.groupby(by="city")["total_cost_usd"]
                 .round(2)
                 .sort_values(by="mean", ascending=False)
                 )
-print(grouped_data.head())
+# print(grouped_data.head())
 
 MODEL = "google_genai:gemini-3.5-flash-lite"
 CostTasks = Literal["stay_cost", "daily_food_cost", "transport_cost"]
@@ -156,29 +157,24 @@ class MessageClassifier(BaseModel):
     reason: str = Field(..., max_length=300)
 
 
-TASK_TO_TOOLS: dict[CostTasks, list] = {
-    "stay_cost": [calc_stay_cost],
-    "transport_cost": [calc_transport_cost],
-    "daily_food_cost": [calc_daily_food],
-}
+ALL_TOOLS = [calc_stay_cost, calc_transport_cost, calc_daily_food]
 
-
-async def run_thread(graph, thread_id: str, prompt: str) -> tuple[str, str]:
+async def run_thread(graph, thread_id: str, request_prompt: str) -> tuple[str, str]:
     config = {
         "configurable": {"thread_id": thread_id},
         "recursion_limit": 20,
     }
     result = await graph.ainvoke(
         {
-            "messages": [HumanMessage(content=prompt)]
+            "messages": [HumanMessage(content=request_prompt)]
         },
         config=config,
     )
     return thread_id, extract_text(result["messages"][-1].content)
 
 
-def build_graph(llm, prompt: str, checkpointer):
-    llm_with_tools = llm.bind_tools(TASK_TO_TOOLS)
+def build_graph(llm, agent_prompt: str, checkpointer):
+    llm_with_tools = llm.bind_tools(ALL_TOOLS)
 
     async def build_agent(state: ModelState):
         tasks = state.get("tasks") or []
@@ -192,7 +188,7 @@ def build_graph(llm, prompt: str, checkpointer):
             "content": (
                 "You are a pragmatic trip budget planner. "
                 f"{tasks_hint}"
-                f"{prompt}"
+                f"{agent_prompt}"
                 "Always call the available tools (calc_stay_cost, calc_transport_cost, calc_daily_food) "
                 "for all cost calculations instead of calculating in your head. "
                 "When parameters change in follow-up messages, reuse unchanged values from the conversation "
@@ -201,7 +197,7 @@ def build_graph(llm, prompt: str, checkpointer):
                 "At the end, show a short breakdown per category and the total cost."
             ),
         }
-        response_from_ai: AIMessage = llm_with_tools.ainvoke(
+        response_from_ai: AIMessage = await llm_with_tools.ainvoke(
             [system, *state["messages"]],
         )
         return {
@@ -211,7 +207,7 @@ def build_graph(llm, prompt: str, checkpointer):
     graph = StateGraph(ModelState)
     graph.add_node("classifier", partial(classify_msg, llm=llm))
     graph.add_node("agent", partial(build_agent))
-    graph.add_node("tools", ToolNode(TASK_TO_TOOLS, handle_tool_errors=True))
+    graph.add_node("tools", ToolNode(ALL_TOOLS, handle_tool_errors=True))
 
     graph.add_edge(START, "classifier")
     graph.add_edge("classifier", "agent")
@@ -228,13 +224,44 @@ async def main():
     llm = init_chat_model(MODEL, api_key=api_key, timeout=30, max_retries=2)
     shared_memory = MemorySaver()
 
-    budget_graph = build_graph(
+    forensic_auditor_graph = build_graph(
         llm,
-        "You are a strict trip budget planner. Always call tools and give a concise total.",
+        "You are a forensic travel auditor. Always call tools, flag anomalies (zero/negative values, missing fields, duplicate trip_ids, extreme p90 outliers), and list exact discrepancies vs baseline math.",
         shared_memory,
     )
-    luxury_graph = build_graph(
+    fx_hedge_graph = build_graph(
         llm,
-        "You are a comfort-first travel planner. Always call tools, add a short note on comfort extras.",
+        "You are an FX and sensitivity analyst. Always call tools, compare EUR vs USD exposure, and report how a +10% FX shift or +$15/day food inflation changes the total.",
         shared_memory,
     )
+    group_optimizer_graph = build_graph(
+        llm,
+        "You are a group-trip cost optimizer. Always call tools, break down per-person cost, and highlight where adding/removing 1 traveler or 1 night shifts unit economics most.",
+        shared_memory,
+    )
+
+    jobs = [
+        run_thread(
+            forensic_auditor_graph,
+            "forensic:TRIP-0026",
+            "Audit TRIP-0026 (Lisbon, 0.0 nights, 2 people, hotel 122.93, ticket 308.77, food 62.16, USD). Flag invalid parameters and explain what needs fixing.",
+        ),
+        run_thread(
+            fx_hedge_graph,
+            "fx:TRIP-0003",
+            "Audit TRIP-0003 (Lisbon, 2 nights, 5 people, hotel 153.53, ticket 128.35, food 48.72, EUR, rate 1.1). Calculate costs and show EUR/USD impact.",
+        ),
+        run_thread(
+            group_optimizer_graph,
+            "group:TRIP-0002",
+            "Optimize TRIP-0002 (Vienna, 5 nights, 4 people, hotel 265.63, ticket 532.4, food 55.52, USD). Calculate costs and per-person breakdown.",
+        ),
+    ]
+
+    results = await asyncio.gather(*jobs)
+    for thread_id, answer in results:
+        print(f"\n=== {thread_id} ===\n{answer}")
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
