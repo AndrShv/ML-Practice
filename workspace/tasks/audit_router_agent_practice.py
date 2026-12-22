@@ -159,6 +159,7 @@ class MessageClassifier(BaseModel):
 
 ALL_TOOLS = [calc_stay_cost, calc_transport_cost, calc_daily_food]
 
+
 async def run_thread(graph, thread_id: str, request_prompt: str) -> tuple[str, str]:
     config = {
         "configurable": {"thread_id": thread_id},
@@ -239,6 +240,13 @@ async def main():
         "You are a group-trip cost optimizer. Always call tools, break down per-person cost, and highlight where adding/removing 1 traveler or 1 night shifts unit economics most.",
         shared_memory,
     )
+    ALL_GRAPHS = {
+        "forensic": "forensic:TRIP-0026",
+        "fx": "fx:TRIP-0003",
+        "group": "group:TRIP-0002",
+    }
+    active_agent = "group"
+    active_thread_id = "group:TRIP-0002"
 
     jobs = [
         run_thread(
@@ -261,6 +269,31 @@ async def main():
     results = await asyncio.gather(*jobs)
     for thread_id, answer in results:
         print(f"\n=== {thread_id} ===\n{answer}")
+
+    while True:
+        user_input = (await asyncio.to_thread(input,
+                                              f"\n[{active_thread_id}] Enter message ('exit', 'agent <name>', 'thread <id>'): ")).strip()
+        if not user_input:
+            continue
+        if user_input.lower() == "exit":
+            print("GoodBye")
+            break
+        if user_input.lower().startswith("agent "):
+            name = user_input.split(maxsplit=1)[1].strip()
+            if name in ALL_GRAPHS:
+                active_agent = name
+                active_thread_id = ALL_GRAPHS[name]
+                print(f"Switched to agent={active_agent}, thread={active_thread_id}")
+            else:
+                print(f"Unknown agent. Available: {', '.join(ALL_GRAPHS)}")
+            continue
+        if user_input.lower().startswith("thread "):
+            active_thread_id = user_input.split(maxsplit=1)[1].strip()
+            print(f"Switched thread_id to {active_thread_id}")
+            continue
+
+        thread_id, reply = await run_thread(ALL_GRAPHS[active_agent], active_thread_id, user_input)
+        print(f"\n=== {thread_id} ===\n{reply}")
 
 
 if __name__ == "__main__":
