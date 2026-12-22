@@ -241,6 +241,11 @@ async def main():
         shared_memory,
     )
     ALL_GRAPHS = {
+        "forensic": forensic_auditor_graph,
+        "fx": fx_hedge_graph,
+        "group": group_optimizer_graph,
+    }
+    DEFAULT_THREADS = {
         "forensic": "forensic:TRIP-0026",
         "fx": "fx:TRIP-0003",
         "group": "group:TRIP-0002",
@@ -282,7 +287,7 @@ async def main():
             name = user_input.split(maxsplit=1)[1].strip()
             if name in ALL_GRAPHS:
                 active_agent = name
-                active_thread_id = ALL_GRAPHS[name]
+                active_thread_id = DEFAULT_THREADS[name]
                 print(f"Switched to agent={active_agent}, thread={active_thread_id}")
             else:
                 print(f"Unknown agent. Available: {', '.join(ALL_GRAPHS)}")
