@@ -5,7 +5,13 @@ scikit-learn
 langchain
 langchain-google-genai
 langgraph
+langgraph-checkpoint-postgres
+psycopg[binary,pool]
 ipykernel
-dotenv
+python-dotenv
 pydantic
 pandas-stubs
+fastapi
+sqlalchemy
+alembic
+uvicorn

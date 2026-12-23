@@ -3,10 +3,10 @@ def extract_text(content) -> str:
         return content
     if isinstance(content, list):
         parts = []
-        for block in content:
-            if isinstance(block, dict) and block.get("type") == "text":
-                parts.append(block.get("text", ""))
-            elif isinstance(block, str):
-                parts.append(block)
+        for item in content:
+            if isinstance(item, dict) and item.get("type") == "text":
+                parts.append(item.get("text", ""))
+            elif isinstance(item, str):
+                parts.append(item)
         return "".join(parts)
-    return str(content)
+    return str(content or "")

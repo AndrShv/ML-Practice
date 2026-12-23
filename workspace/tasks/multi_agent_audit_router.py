@@ -257,17 +257,20 @@ async def main():
         run_thread(
             forensic_auditor_graph,
             "forensic:TRIP-0026",
-            "Audit TRIP-0026 (Lisbon, 0.0 nights, 2 people, hotel 122.93, ticket 308.77, food 62.16, USD). Flag invalid parameters and explain what needs fixing.",
+            "Audit TRIP-0026 (Lisbon, 0.0 nights, 2 people, hotel 122.93, ticket 308.77, food 62.16, USD). "
+            "Flag invalid parameters and explain what needs fixing.",
         ),
         run_thread(
             fx_hedge_graph,
             "fx:TRIP-0003",
-            "Audit TRIP-0003 (Lisbon, 2 nights, 5 people, hotel 153.53, ticket 128.35, food 48.72, EUR, rate 1.1). Calculate costs and show EUR/USD impact.",
+            "Audit TRIP-0003 (Lisbon, 2 nights, 5 people, hotel 153.53, ticket 128.35, food 48.72, EUR, rate 1.1). "
+            "Calculate costs and show EUR/USD impact.",
         ),
         run_thread(
             group_optimizer_graph,
             "group:TRIP-0002",
-            "Optimize TRIP-0002 (Vienna, 5 nights, 4 people, hotel 265.63, ticket 532.4, food 55.52, USD). Calculate costs and per-person breakdown.",
+            "Optimize TRIP-0002 (Vienna, 5 nights, 4 people, hotel 265.63, ticket 532.4, food 55.52, USD). "
+            "Calculate costs and per-person breakdown.",
         ),
     ]
 
