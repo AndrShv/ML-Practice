@@ -1,15 +1,23 @@
+import os
 from asyncio import tools
+from contextlib import asynccontextmanager
 from functools import partial
 from typing import TypedDict, Annotated, Optional
 
+from fastapi import FastAPI
+from langchain.chat_models import init_chat_model
 from langchain_core.messages import BaseMessage, AIMessage, HumanMessage
 from langchain_core.tools import tool
+from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+from langgraph.constants import START
 from langgraph.graph import add_messages, StateGraph
 from langgraph.prebuilt import ToolNode
 from langgraph.types import interrupt
 from pyparsing import actions
 
 from workspace.answer_validator import extract_text
+from workspace.scripts import key_validator
+from workspace.tasks.projects.interrupt_psql_agent_service import lifespan
 
 
 class RefundState(TypedDict):
@@ -139,10 +147,39 @@ def build_refund_graph(llm, checkpointer):
          return "approval"
 
 
-
-
-
      graph = StateGraph(llm_with_tools)
      graph.add_node("agent", partial(build_agent))
      graph.add_node("tools", partial(ToolNode, handle_tool_errors=True))
+     graph.add_node("approval", partial(human_approval_node, handle_tool_errors=True))
 
+
+     graph.add_edge(START, "agent")
+     graph.add_edge("tools", "agent")
+     graph.add_conditional_edges("approval", route_after_agent, {
+         "tools":"tools",
+         "approval":"approval"
+     })
+     return graph.compile(checkpointer=checkpointer)
+
+
+
+
+DB_URI = "postgresql://root:1111@localhost:5432/ml_example"
+MODEL = "google_genai:gemini-3.5-flash-lite"
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    api_key = (
+        key_validator.check_key()
+        or os.getenv("GEMINI_API_KEY")
+    )
+    if not api_key:
+        raise RuntimeError("Set GOOGLE_API_KEY or GEMINI_API_KEY in .env or environment")
+
+    llm = init_chat_model(MODEL, api_key=api_key, timeout=30, max_retries=2)
+    async with AsyncPostgresSaver.from_conn_string(DB_URI) as checkpointer:
+        await checkpointer.setup()
+        app.state.graph = build_refund_graph(llm, checkpointer)
+        yield
+
+app = FastAPI(lifespan=lifespan)

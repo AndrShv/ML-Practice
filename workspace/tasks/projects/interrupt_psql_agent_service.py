@@ -120,7 +120,6 @@ def build_audit_graph(llm, checkpointer):
     })
     builder.add_edge("tools", "agent")
     builder.add_edge("approval", END)
-
     return builder.compile(checkpointer=checkpointer)
 
 
