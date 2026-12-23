@@ -1,9 +1,11 @@
 from asyncio import tools
+from functools import partial
 from typing import TypedDict, Annotated, Optional
 
 from langchain_core.messages import BaseMessage, AIMessage, HumanMessage
 from langchain_core.tools import tool
-from langgraph.graph import add_messages
+from langgraph.graph import add_messages, StateGraph
+from langgraph.prebuilt import ToolNode
 from langgraph.types import interrupt
 from pyparsing import actions
 
@@ -93,3 +95,54 @@ async def human_approval_node(state: RefundState):
         ]
 
     }
+
+
+TOOLS = [calc_refund_amount, check_refund_policy]
+def build_refund_graph(llm, checkpointer):
+     llm_with_tools = llm.bind_tools(TOOLS)
+     SYSTEM_PROMPT = """
+     You are a Refund Risk Auditor for an e-commerce platform.
+     Your job is to evaluate a customer's refund request strictly using the provided tools for all calculations and checks.
+     Never do arithmetic in your head and never invent numbers.
+
+     Workflow:
+     1. Always call `calc_refund_amount` to compute the final refund total.
+     2. Always call `check_refund_policy` to verify whether the order is eligible for a refund.
+     3. If the refund amount is greater than 100 or the policy check flags high risk, explicitly state the reason in your final summary.
+     4. Return a short, structured audit summary with:
+        - Order ID
+        - Eligibility status
+        - Breakdown of the refund calculation
+        - Risk level (low / medium / high)
+        - Recommendation (approve / reject / manual_review)
+
+     Write the final summary in the same language as the user's request.
+     """
+
+     async def build_agent(state: RefundState):
+         response = await llm_with_tools.ainvoke(
+             [
+                 {
+                     "role":"system",
+                     "content":SYSTEM_PROMPT
+                 },
+                 *state["messages"]
+             ]
+         )
+         return {
+             "messages":[response]
+         }
+     async def route_after_agent(state: RefundState):
+         last_msg = state["messages"][-1]
+         if getattr(last_msg, "tool_calls", None):
+             return "tools"
+         return "approval"
+
+
+
+
+
+     graph = StateGraph(llm_with_tools)
+     graph.add_node("agent", partial(build_agent))
+     graph.add_node("tools", partial(ToolNode, handle_tool_errors=True))
+

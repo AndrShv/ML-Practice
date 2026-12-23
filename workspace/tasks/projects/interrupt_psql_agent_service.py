@@ -103,6 +103,7 @@ def build_audit_graph(llm, checkpointer):
 
     def route_after_agent(state: AuditState):
         last_msg = state["messages"][-1]
+        # если last_msg == "tool_calls" -> tools, иначе None -> "approval"
         if getattr(last_msg, "tool_calls", None):
             return "tools"
         return "approval"
