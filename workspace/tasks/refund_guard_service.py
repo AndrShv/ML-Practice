@@ -17,6 +17,7 @@ from langgraph.prebuilt import ToolNode
 from langgraph.types import interrupt, Command
 from pydantic import BaseModel, Field
 from pyparsing import actions
+from sqlalchemy import false
 from starlette.responses import StreamingResponse
 
 from workspace.answer_validator import extract_text
@@ -250,6 +251,11 @@ class RefundRequest(BaseModel):
     thread_id: str = Field(..., description="Thread ID")
     prompt: str = Field(..., min_length= 25, max_length=500, description="Prompt")
 
+class ResumeRequest(BaseModel):
+    thread_id: str = Field(..., description="Thread ID")
+    is_approved: bool = Field(default=False, description="Is this refund?")
+
+
 
 class ThreadNotSetException(BaseException):
     def __init__(self, status_code: int, msg: str):
@@ -269,6 +275,18 @@ async def resume_graph(req:  RefundRequest):
         media_type="text/event-stream",
     )
 
+@app.post("/refund/resume")
+async def resume_graph(req: ResumeRequest):
+    if req.thread_id == "":
+        raise ThreadNotSetException(
+            status_code=400,
+            msg="Thread ID not set"
+        )
+    cmd = Command(resume={"approved": req.is_approved})
+    return StreamingResponse(
+        stream_graph(app.state.graph, cmd, req.thread_id),
+        media_type="text/event-stream",
+    )
 
 
 
