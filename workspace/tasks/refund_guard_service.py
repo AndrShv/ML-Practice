@@ -1,10 +1,12 @@
+import json
 import os
 from asyncio import tools
 from contextlib import asynccontextmanager
 from functools import partial
 from typing import TypedDict, Annotated, Optional
 
-from fastapi import FastAPI
+import uvicorn
+from fastapi import FastAPI, HTTPException
 from langchain.chat_models import init_chat_model
 from langchain_core.messages import BaseMessage, AIMessage, HumanMessage
 from langchain_core.tools import tool
@@ -12,8 +14,10 @@ from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.constants import START
 from langgraph.graph import add_messages, StateGraph
 from langgraph.prebuilt import ToolNode
-from langgraph.types import interrupt
+from langgraph.types import interrupt, Command
+from pydantic import BaseModel, Field
 from pyparsing import actions
+from starlette.responses import StreamingResponse
 
 from workspace.answer_validator import extract_text
 from workspace.scripts import key_validator
@@ -161,7 +165,64 @@ def build_refund_graph(llm, checkpointer):
      })
      return graph.compile(checkpointer=checkpointer)
 
+def sse_event(event: str, payload: dict) -> str:
+    return f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
+
+
+async def stream_graph(graph, payload: HumanMessage | Command, thread_id: str):
+    # Конфиг для чекпоинтера в Postgres: thread_id изолирует диалог, recursion_limit защищает от бесконечных циклов.
+    config = {
+        "configurable": {"thread_id": thread_id},
+        "recursion_limit": 20,
+    }
+    # Для нового сообщения передаём dict состояния, для возобновления после interrupt() — сам Command(resume=...).
+    graph_input = (
+        {"messages": [payload]} if isinstance(payload, HumanMessage) else payload
+    )
+
+    # Слушаем внутренние события графа в реальном времени и прокидываем клиенту только нужные в SSE-формате.
+    async for ev in graph.astream_events(graph_input, config=config, version="v2"):
+        kind = ev["event"]
+        if kind == "on_chat_model_stream":
+            # Очередной кусок ответа от LLM (токен/блок).
+            chunk = ev["data"]["chunk"]
+            if getattr(chunk, "content", None):
+                yield sse_event("token", {"text": str(chunk.content)})
+        elif kind == "on_tool_start":
+            # Граф начал выполнение инструмента (tool) с переданными аргументами.
+            yield sse_event(
+                "tool_start",
+                {"tool": ev["name"], "input": ev["data"].get("input")},
+            )
+        elif kind == "on_tool_end":
+            # Инструмент завершил работу.
+            yield sse_event("tool_end", {"tool": ev["name"]})
+
+    # После завершения стрима сам astream_events не гарантирует, дошёл ли граф до END или встал на паузу.
+    # Запрашиваем актуальный снимок состояния из Postgres checkpointer.
+    state = await graph.aget_state(config)
+
+    # Собираем все активные прерывания из незавершённых задач графа.
+    # 1) state.tasks — берёт все задачи, которые остались активными/незавершёнными на последнем шаге графа.
+    # 2) getattr(task, "interrupts", ()) — безопасно достаёт кортеж прерываний у конкретной задачи (если их нет — пустой ()).
+    # 3) interrupts.append(intr.value) — забирает полезную нагрузку из каждого interrupt({...}), чтобы отдать её фронту.
+    interrupts = []
+    for task in state.tasks:
+        for intr in getattr(task, "interrupts", ()):
+            interrupts.append(intr.value)
+
+    # Если прерывания есть — граф ждёт подтверждения человека через /resume; иначе — завершил выполнение.
+    if interrupts:
+        yield sse_event(
+            "interrupt",
+            {"thread_id": thread_id, "interrupts": interrupts},
+        )
+    else:
+        yield sse_event(
+            "done",
+            {"thread_id": thread_id, "approved": state.values.get("approved")},
+        )
 
 
 DB_URI = "postgresql://root:1111@localhost:5432/ml_example"
@@ -183,3 +244,34 @@ async def lifespan(app: FastAPI):
         yield
 
 app = FastAPI(lifespan=lifespan)
+
+
+class RefundRequest(BaseModel):
+    thread_id: str = Field(..., description="Thread ID")
+    prompt: str = Field(..., min_length= 25, max_length=500, description="Prompt")
+
+
+class ThreadNotSetException(BaseException):
+    def __init__(self, status_code: int, msg: str):
+        self.msg = msg
+        self.status_code = status_code
+        super().__init__(f"[{status_code}] {msg}")
+
+@app.post("/refund/stream")
+async def resume_graph(req:  RefundRequest):
+    if req.thread_id == "":
+        raise ThreadNotSetException(
+            status_code=400,
+            msg="Thread ID not set"
+        )
+    return StreamingResponse(
+        stream_graph(app.state.graph, HumanMessage(content=req.prompt), req.thread_id),
+        media_type="text/event-stream",
+    )
+
+
+
+
+
+if __name__ == "__main__":
+    uvicorn.run(app, host="0.0.0.0", port=8001,reload=True)
