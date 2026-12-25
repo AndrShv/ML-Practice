@@ -28,10 +28,10 @@ class RefundState(TypedDict):
 
 @tool
 async def calc_refund_amount(
-    item_price: float,
-    quantity: int,
-    shipping_cost: float,
-    restocking_fee_percent: float = 0.0,
+        item_price: float,
+        quantity: int,
+        shipping_cost: float,
+        restocking_fee_percent: float = 0.0,
 ) -> dict:
     """Calculate refund subtotal, restocking fee, and total refund amount."""
     if quantity < 0 or item_price < 0 or shipping_cost < 0:
@@ -56,9 +56,9 @@ async def calc_refund_amount(
 
 @tool
 async def check_refund_policy(
-    days_since_purchase: int,
-    item_opened: bool,
-    total_refund: float,
+        days_since_purchase: int,
+        item_opened: bool,
+        total_refund: float,
 ) -> dict:
     """Check refund eligibility and risk level based on policy rules."""
     reason = ""
@@ -182,37 +182,65 @@ async def stream_graph(graph, payload: HumanMessage | Command, thread_id: str):
         "configurable": {"thread_id": thread_id},
         "recursion_limit": 20,
     }
+    # payload — это HumanMessage (пришло из /refund/stream):
     graph_input = (
         {"messages": [payload]} if isinstance(payload, HumanMessage) else payload
     )
 
-    async for ev in graph.astream_events(graph_input, config=config, version="v2"):
-        kind = ev["event"]
-        if kind == "on_chat_model_stream":
-            chunk = ev["data"]["chunk"]
+    # События выполнения графа в реальном времени (v2-формат LangGraph).
+    async for event in graph.astream_events(graph_input, config=config, version="v2"):
+        # event -  словарь телеметрии от astream_events (event, name, data, metadata)
+
+        # Тип события: поток LLM, старт/конец тула, вход/выход из цепочки/узла).
+        action = event["event"]  # on_chat_model_stream,  on_tool_start, on_chat_model_start
+        print(f"action type: {action}")
+
+        if action == "on_chat_model_stream":
+            # Фрагмент AIMessageChunk внутри on_chat_model_stream (может содержать текст, блоки, tool_calls или быть пустым).
+            chunk = event["data"]["chunk"]
+            print(f"chunk type: {chunk}")
+
+            # Приводим content к чистой строке (убираем метаданные/сигнатуры провайдера).
             text = extract_text(getattr(chunk, "content", None))
             if text:
                 yield sse_event("token", {"text": text})
-        elif kind == "on_tool_start":
+
+        elif action == "on_tool_start":
+            # Инструмент начал работу; event["name"] — имя тула, input — аргументы вызова.
             yield sse_event(
                 "tool_start",
-                {"tool": ev["name"], "input": ev["data"].get("input")},
+                {
+                    "tool": event["name"],
+                    "input": event["data"].get("input")
+                },
             )
-        elif kind == "on_tool_end":
-            yield sse_event("tool_end", {"tool": ev["name"]})
 
+        elif action == "on_tool_end":
+            # Инструмент завершил работу.
+            yield sse_event("tool_end",
+                            {
+                                "tool": event["name"]
+                            }
+                        )
+
+    # Актуальный снимок из Postgres checkpointer: нужен, чтобы понять — пауза это или финал.
     state = await graph.aget_state(config)
+    print(f"state type: {state}")
+
+    # Собираем полезные нагрузки всех активных interrupt() из незавершённых задач.
     interrupts = []
-    for task in state.tasks:
-        for intr in getattr(task, "interrupts", ()):
-            interrupts.append(intr.value)
+    for task in state.tasks:  # задача узла (например, approval)
+        for intr in getattr(task, "interrupts", ()):  # конкретное прерывание внутри задачи
+            interrupts.append(intr.value)  # словарь вида {"action": ..., "summary": ...}
 
     if interrupts:
+        # Граф ждёт /refund/resume с Command(resume=...).
         yield sse_event(
             "interrupt",
             {"thread_id": thread_id, "interrupts": interrupts},
         )
     else:
+        # Граф дошёл до END; отдаём итог решения ревьюера из RefundState.
         yield sse_event(
             "done",
             {
@@ -234,9 +262,11 @@ async def lifespan(app: FastAPI):
         raise RuntimeError("Set GOOGLE_API_KEY or GEMINI_API_KEY in .env or environment")
 
     llm = init_chat_model(MODEL, api_key=api_key, timeout=30, max_retries=2)
-    async with AsyncPostgresSaver.from_conn_string(DB_URI) as checkpointer:
-        await checkpointer.setup()
-        app.state.graph = build_refund_graph(llm, checkpointer)
+    # создаем connection с psql сервером через контекстный мэнэджер
+    async with AsyncPostgresSaver.from_conn_string(DB_URI) as db_saver:
+        # создаем таблицу для состояний графа
+        await db_saver.setup()
+        app.state.graph = build_refund_graph(llm, db_saver)
         yield
 
 
