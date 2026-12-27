@@ -11,6 +11,7 @@ EPAM Linux Lab: Полный справочник команд и схем
 6. Сеть: `ifconfig`, `ip`, маршрутизация, конфиги и NSS
 7. Фаерволы: `firewalld`, зоны и `iptables` / `netfilter`
 8. Удалённый доступ: SSH-ключи, `scp`, `sftp`, Bastion/Jump-хост
+9. Мониторинг, управление процессами и логи
 
 ================================================================================
 1. Как устроен наш контейнер и почему он не поднимался
@@ -79,10 +80,11 @@ docker inspect epam-linux-lab --format '{{.State.Status}} exit={{.State.ExitCode
 
 Справка
 -------
-man cat                  # системный мануал по команде cat
+man cat                  # системный мануал по команде cat (в minimal-образе Docker может быть вырезан)
 man -k archive           # поиск по описаниям man-страниц
 man -f ls                # краткое однострочное описание
 info cat                 # подробная документация в формате GNU
+cat --help               # быстрая справка по флагам (работает всегда)
 
 Навигация и каталоги
 --------------------
@@ -362,3 +364,73 @@ Host myserver
   User daenerys
   Port 7654
   IdentityFile ~/.ssh/targaryen.key
+
+
+================================================================================
+9. Мониторинг, управление процессами и логи
+================================================================================
+
+Управление процессами
+---------------------
+ps aux                                 # снимок всех процессов
+ps -ef --forest                        # дерево процессов (кто кого породил)
+ps -eo pid,ppid,stat,%cpu,%mem,comm --sort=-%mem | head -n 15
+pgrep -a sleep                         # найти PID и команду по имени
+top                                    # живой мониторинг (P=CPU, M=RAM, k=kill, q=выход)
+
+Сигналы процессам:
+  kill <PID>                           # SIGTERM (15) — мягкое завершение
+  kill -9 <PID>                        # SIGKILL (9)  — принудительное убийство
+  kill -HUP <PID>                      # SIGHUP (1)   — перечитать конфиг (для демонов)
+  pkill -f <pattern>                   # отправить сигнал по шаблону команды
+
+Мониторинг CPU (`lscpu`, `mpstat`, `sar`)
+-----------------------------------------
+Формула: CPU(s) = Socket(s) * Core(s) per socket * Thread(s) per core
+
+lscpu                                  # архитектура, сокеты, ядра, потоки, NUMA
+nproc                                  # число доступных логических CPU
+mpstat -P ALL 1 2                      # загрузка по каждому ядру (нужен пакет sysstat)
+sar -P ALL 1 2                         # периодическая/историческая статистика CPU
+
+Ключевые метрики CPU:
+  %usr / %user   — пользовательские процессы
+  %nice          — процессы с изменённым приоритетом (nice)
+  %sys / %system — работа ядра (syscalls, драйверы)
+  %iowait        — ожидание завершения I/O (диск/сеть)
+  %steal         — время, отобранное гипервизором (актуально для VM/облака)
+  %idle          — простой CPU
+
+Мониторинг памяти
+-----------------
+free -h                                # сводка RAM и swap (смотри на 'available', не 'free')
+grep -E 'MemTotal|MemFree|MemAvailable|Buffers|Cached|Swap' /proc/meminfo
+vmstat 1 5                             # динамика: si/so (swap in/out), bi/bo (блоки диска)
+
+Мониторинг дисков и файловых систем (storage)
+---------------------------------------------
+df -hT                                 # свободное место и тип ФС
+df -i                                  # использование inode (бывает место есть, inode = 0)
+du -sh /lab/* | sort -h                # размер папок по возрастанию
+lsblk                                  # дерево блочных устройств и разделов
+findmnt -l                             # все точки монтирования и их опции
+iostat -xz 1 2                         # задержка (await), IOPS (r/s, w/s), %util (sysstat)
+
+Логи и ротация
+--------------
+Основные пути в /var/log/:
+  /var/log/syslog   (Ubuntu/Debian)  | /var/log/messages (RHEL/CentOS)
+  /var/log/auth.log (Ubuntu/Debian)  | /var/log/secure   (RHEL/CentOS)
+  /var/log/dmesg                     | сообщения ядра при загрузке
+
+tail -f /lab/logs/sys.log              # смотреть новые строки в реальном времени
+less /lab/logs/sys.log                 # просмотр больших логов (Shift+F = tail -f)
+grep -i -C 2 "error" /lab/logs/sys.log # фильтр с 2 строками контекста до и после
+
+systemd-journald (на VM/хостах с systemd; внутри обычного Docker не работает):
+  journalctl -u ssh -f                 # живой лог сервиса ssh
+  journalctl -p err -b                 # ошибки с текущей загрузки
+  journalctl --since "1 hour ago"      # фильтр по времени
+
+logrotate (/etc/logrotate.conf, /etc/logrotate.d/) — ротация и сжатие старых логов.
+С Mac логи самого контейнера: docker logs -f epam-linux-lab
