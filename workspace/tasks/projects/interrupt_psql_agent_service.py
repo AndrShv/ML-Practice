@@ -3,6 +3,7 @@ import json
 import os
 import sys
 from contextlib import asynccontextmanager
+from functools import partial
 from pathlib import Path
 from typing import Annotated, TypedDict
 import dspy
@@ -69,7 +70,6 @@ class AuditReportSig(dspy.Signature):
 
 class TripAuditorModule(dspy.Module):
     """Модуль DSPy для формирования структурированного аудита бюджета поездки."""
-
     def __init__(self, lm: dspy.LM | None = None, artifact_path: str | None = None):
         super().__init__()
         self.lm = lm
@@ -207,9 +207,9 @@ def build_audit_graph(llm, checkpointer, auditor: TripAuditorModule):
         return "approval"
 
     builder = StateGraph(AuditState)
-    builder.add_node("agent", agent_node)
+    builder.add_node("agent", partial(agent_node))
     builder.add_node("tools", ToolNode(TOOLS, handle_tool_errors=True))
-    builder.add_node("approval", human_approval_node)
+    builder.add_node("approval", partial(human_approval_node))
 
     builder.add_edge(START, "agent")
     builder.add_conditional_edges(
