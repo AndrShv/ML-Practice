@@ -1,0 +1,48 @@
+Почему контейнер не поднимается
+================================
+
+1. Docker Engine сейчас недоступен: команда `docker info` возвращает permission denied для docker.sock. На macOS сначала запусти Docker Desktop и дождись статуса "Docker Engine is running".
+
+2. `lab-entrypoint.sh` содержит команды `cd /Users/...`, `rm -f lab-entrypoint.sh` и `cat <<'EOF'`. Это команды создания самого entrypoint-скрипта, а не команды, которые должны выполняться внутри контейнера. При старте контейнера они выполняются снова; путь `/Users/andrshv/...` внутри Linux-контейнера отсутствует.
+
+3. Если запускать контейнер через `docker run -itd ...` с обычным `CMD ["bash"]`, bash в фоне не получает интерактивный ввод и контейнер может сразу завершиться. Для фонового контейнера нужно запустить долгоживущий процесс, например `sleep infinity`.
+
+Последовательность запуска
+==========================
+
+# 1. Запусти Docker Desktop вручную и дождись готовности Docker Engine.
+
+# 2. Перейди в каталог с Dockerfile.
+cd /Users/andrshv/PycharmProjects/ML_Practice/linux
+
+# 3. Если контейнер с таким именем уже есть, удали именно его.
+docker rm -f epam-linux-lab 2>/dev/null || true
+
+# 4. Собери образ.
+docker build --tag epam-linux-lab .
+
+# 5. Запусти контейнер в фоне с постоянным процессом и подключённой папкой lab-data.
+docker run --detach --name epam-linux-lab \
+  --volume "/Users/andrshv/PycharmProjects/ML_Practice/linux/lab-data:/lab" \
+  epam-linux-lab sleep infinity
+
+# 6. Проверь, что контейнер работает.
+docker ps --filter name=epam-linux-lab
+
+# 7. Открой shell внутри работающего контейнера.
+docker exec --interactive --tty epam-linux-lab bash
+
+# 8. После выхода из shell контейнер останется работать. Остановить и удалить его можно так:
+docker rm -f epam-linux-lab
+
+Диагностика, если запуск снова завершится
+==========================================
+
+docker ps -a --filter name=epam-linux-lab
+docker logs epam-linux-lab
+docker inspect epam-linux-lab --format '{{.State.Status}} exit={{.State.ExitCode}} error={{.State.Error}}'
+
+Важно
+======
+
+До запуска желательно исправить `lab-entrypoint.sh`: удалить из него блок, который начинается с `cd /Users/andrshv/...` и заканчивается `head -n 3 ...`. В entrypoint должен остаться только код, который подготавливает `/lab` и заканчивается `exec "$@"`.
