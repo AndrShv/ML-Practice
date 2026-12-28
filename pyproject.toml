@@ -10,6 +10,7 @@ requires-python = ">=3.14"
 dependencies = [
     "alembic>=1.20.1",
     "dotenv>=0.9.9",
+    "dspy>=3.5.1",
     "duckdb>=2.0.1",
     "fastapi>=0.168.4",
     "ipykernel>=7.4.0",
