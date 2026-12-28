@@ -5,11 +5,57 @@ from langchain.chat_models import init_chat_model
 from langgraph.constants import END, START
 from langgraph.graph import StateGraph
 from workspace.scripts import key_validator
-from workspace.agents.business_agent import business_agent
 from workspace.answer_validator import extract_text
-from workspace.agents.logical_agent import logical_agent
-from workspace.agents.therapist_agent import therapist_agent
-from workspace.dto.agent_dto import AgentState, MessageClassifier, BusinessAdvice
+
+
+from typing import TypedDict, Annotated, Literal, Any
+
+from langgraph.graph import add_messages
+from pydantic import BaseModel, Field
+
+
+class AgentState(TypedDict, total=False):
+    messages: Annotated[list, add_messages]
+    message_type: str | None
+    next: str | None
+
+class MessageClassifier(BaseModel):
+    message_type: Literal["emotional", "logical", "business"] = Field(
+        ...,
+        description=(
+            "Classify if the message requires an emotional (therapist), "
+            "logical or business response"
+        ),
+    )
+    confidence: float = Field(
+        ...,
+        ge=0.0,
+        le=1.0,
+        description="Confidence in choosing the message category (0.0 to 1.0)",
+    )
+    reason: str = Field(
+        ...,
+        min_length=1,
+        max_length=1024,
+        description="A short explanation (1 sentence) why this category is chosen",
+    )
+
+
+class BusinessAdvice(BaseModel):
+    action_steps: list[str] = Field(
+        ...,
+        min_length=1,
+        max_length=10,
+        description=("The certained steps in near future")
+    )
+
+    key_risks_in_actions: list[str] = Field(
+        ...,
+        min_length=1,
+        max_length=10,
+        description=("The major risks, where attention is mostly required")
+    )
+
 
 MODEL = "google_genai:gemini-3.5-flash-lite"
 
@@ -18,6 +64,71 @@ llm = init_chat_model(
     MODEL,
     api_key=obtained_key,
 )
+
+async def logical_agent(specs: AgentState, llm: Any):
+    last_message = specs["messages"][-1]
+    messages = [
+        {
+            "role": "system",
+            "content": """You are a purely logical assistant. Focus only on facts and information.
+Provide clear, concise answers based on logic and evidence.
+Do not address emotions or provide emotional support.
+Be direct and straightforward in your responses.""",
+        },
+        {
+            "role": "user",
+            "content": last_message.content
+        },
+    ]
+    reply = await llm.ainvoke(messages)
+    return {"messages": [{"role": "assistant", "content": reply.content}]}
+
+async def therapist_agent(specs: AgentState, llm: Any):
+    last_msg = specs["messages"][-1].content
+    messages = [
+        {
+            "role": "system",
+            "content": """You are a compassionate therapist. Focus on the emotional aspects of the user's message.
+Show empathy, validate their feelings, and help them process their emotions.
+Ask thoughtful questions to help them explore their feelings more deeply.
+Avoid giving logical solutions unless explicitly asked.""",
+        },
+        {"role": "user", "content": last_msg},
+    ]
+    reply = await llm.ainvoke(messages)
+    return {"messages": [{"role": "assistant", "content": reply.content}]}
+
+
+
+async def business_agent(specs: AgentState, advice: type[BusinessAdvice], llm):
+    ai_request = llm.with_structured_output(advice)
+    last_message = specs["messages"][-1]
+    messages = [
+        {
+            "role": "system",
+            "content": """You are a pragmatic business strategist and startup advisor. Focus on helping the user build, validate, and scale their business effectively.
+        Provide actionable, structured advice on business models, market validation, customer acquisition, monetization, operations, and strategy.
+        Highlight key risks, unit economics, and trade-offs rather than giving generic motivation.
+        If critical context is missing (such as target audience, stage, or budget), ask 1-2 focused clarifying questions after giving your initial framework.""",
+        },
+        {"role": "user", "content": last_message.content},
+    ]
+    reply: BusinessAdvice = await ai_request.ainvoke(messages)
+    steps_text = "\n".join(f"- {step}" for step in reply.action_steps)
+    risks_text = "\n".join(f"- {risk}" for risk in reply.key_risks_in_actions)
+    formatted_response = (
+        f"**The nearest steps:**\n{steps_text}\n\n"
+        f"**Key risks:**\n{risks_text}"
+    )
+
+    return {
+        "messages": [
+            {
+                "role": "assistant",
+                "content": formatted_response,
+            }
+        ]
+    }
 
 
 async def classify_message(specs: AgentState):
