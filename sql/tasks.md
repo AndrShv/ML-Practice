@@ -4,13 +4,17 @@ SQL GYM — 10 ЗАДАНИЙ (ОТ ПРОСТОГО К СЛОЖНОМУ)
 
 1. [Базовый SELECT + фильтр]
 Выведи id, email и country всех пользователей из страны 'UA' или 'PL', отсортированных по created_at от новых к старым.
-```sql``` 
-# SQL: SELECT id, email FROM users WHERE country IN('UA', 'PL') ORDER BY created_at DESC;
+```sql
+SQL: SELECT id, email FROM users WHERE country IN('UA', 'PL') ORDER BY created_at DESC;
+``` 
 
 
 
 2. [DISTINCT + сортировка]
 Выведи список уникальных категорий (category) активных товаров (is_active = true) в алфавитном порядке.
+```sql
+SELECT DISTINCT category, is_active AS status FROM products WHERE is_active = true ORDER BY category ASC;
+```
 
 3. [INNER JOIN + вычисляемое поле]
 Выведи order_id, статус заказа, sku товара, quantity, unit_price и сумму позиции (quantity * unit_price) для первых 30 строк.
