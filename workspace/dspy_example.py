@@ -44,7 +44,7 @@ async def calc_stay_cost(nights: int, price_per_night: float) -> float:
 
 @tool
 async def calc_transport_cost(
-    people: int, ticket_price_per_person: float, extra_fees: float = 0.0
+        people: int, ticket_price_per_person: float, extra_fees: float = 0.0
 ) -> float:
     """Transport cost for passengers + optional fees."""
     return round(people * ticket_price_per_person + extra_fees, 2)
@@ -59,7 +59,7 @@ async def calc_daily_food(people: int, days: int, daily_per_person: float) -> fl
 TOOLS = [calc_stay_cost, calc_transport_cost, calc_daily_food]
 
 
-def build_graph(llm, classifier):
+def build_graph(llm, classifier, role_prompt: str):
     llm_with_tools = llm.bind_tools(TOOLS)
 
     # 2. Узел классификации: вызывает DSPy вместо with_structured_output
@@ -68,7 +68,9 @@ def build_graph(llm, classifier):
         pred = await asyncio.to_thread(classifier, last_message=last_msg)
 
         # Фильтруем только допустимые значения и убираем дубликаты
-        raw_tasks = getattr(pred, "tasks", []) or []
+        raw_tasks = getattr(pred, "tasks")
+        if raw_tasks:
+            raw_tasks = []
         tasks = [t for t in dict.fromkeys(raw_tasks) if t in ALLOWED_TASKS]
         return {"tasks": tasks}
 
@@ -77,9 +79,8 @@ def build_graph(llm, classifier):
         system = {
             "role": "system",
             "content": (
-                "You are a trip budget planner. "
+                role_prompt,
                 f"Focus on these tasks: {tasks_hint}. "
-                "Always call tools for math and give a concise total."
             ),
         }
         ai_msg: AIMessage = await llm_with_tools.ainvoke([system, *state["messages"]])
@@ -97,6 +98,16 @@ def build_graph(llm, classifier):
     return graph.compile(checkpointer=MemorySaver())
 
 
+async def run_thread(graph, thread_id: str, prompt: str):
+    config = {"configurable": {"thread_id": thread_id}}
+    result = await graph.ainvoke(
+        {
+            "messages": [HumanMessage(content=prompt)],
+        },
+        config=config,
+    )
+    return thread_id, extract_text(result["messages"][-1].content)
+
 async def main() -> None:
     api_key = key_validator.check_key()
 
@@ -106,18 +117,30 @@ async def main() -> None:
 
     # Обычный LLM для tool-calling агента
     llm = init_chat_model(MODEL, api_key=api_key, timeout=30, max_retries=2)
-    graph = build_graph(llm, classifier)
-
-    config = {"configurable": {"thread_id": "trip-1"}, "recursion_limit": 20}
-    prompt = "2 чел, 4 ночи, отель $90, перелёт $250, еда $35/день"
-
-    result = await graph.ainvoke(
-        {"messages": [HumanMessage(content=prompt)]},
-        config=config,
+    luxury_agent = (
+        build_graph(llm,
+                    classifier,
+                    "You are a comfort-first travel planner. "
+                    "Always call tools, add a short note on comfort extras."
+                    )
+    )
+    budget_agent = (
+        build_graph(
+            llm,
+            classifier,
+            "You are a strict trip budget planner. Always call tools and give a concise total.",
+        )
     )
 
-    print("Tasks (from DSPy):", result["tasks"])
-    print("Answer:\n", extract_text(result["messages"][-1].content))
+    jobs = [
+        run_thread(luxury_agent, "budget-paris", "2 чел, 4 ночи, отель $90, перелёт $250, еда $35/день"),
+        run_thread(budget_agent, "budget-paris", "2 чел, 4 ночи, отель $90, перелёт $250, еда $35/день"),
+        run_thread(budget_agent, "budget-rome", "2 чел, 3 ночи, отель $80, перелёт $200, еда $40/день"),
+
+    ]
+    result = await asyncio.gather(*jobs)
+    for thread_id, answer in result:
+        print(f"\n=== {thread_id} ===\n{answer}")
 
 
 if __name__ == "__main__":
