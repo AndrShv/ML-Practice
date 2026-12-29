@@ -69,19 +69,23 @@ def build_graph(llm, classifier, role_prompt: str):
 
         # Фильтруем только допустимые значения и убираем дубликаты
         raw_tasks = getattr(pred, "tasks")
-        if raw_tasks:
+        if isinstance(raw_tasks, str):
+            raw_tasks = [t.strip() for t in raw_tasks.split(",") if t.strip()]
+
+        if raw_tasks is None or raw_tasks == []:
             raw_tasks = []
-        tasks = [t for t in dict.fromkeys(raw_tasks) if t in ALLOWED_TASKS]
+        tasks = []
+        for t in dict.fromkeys(raw_tasks):
+            if t in ALLOWED_TASKS:
+                tasks.append(t)
+
         return {"tasks": tasks}
 
     async def agent_node(state: ModelState) -> dict:
         tasks_hint = ", ".join(state["tasks"]) if state["tasks"] else "all needed"
         system = {
             "role": "system",
-            "content": (
-                role_prompt,
-                f"Focus on these tasks: {tasks_hint}. "
-            ),
+            "content": f"{role_prompt}\nFocus on these tasks: {tasks_hint}."
         }
         ai_msg: AIMessage = await llm_with_tools.ainvoke([system, *state["messages"]])
         return {"messages": [ai_msg]}
@@ -99,7 +103,11 @@ def build_graph(llm, classifier, role_prompt: str):
 
 
 async def run_thread(graph, thread_id: str, prompt: str):
-    config = {"configurable": {"thread_id": thread_id}}
+    config = {
+        "configurable": {
+            "thread_id": thread_id
+        }
+    }
     result = await graph.ainvoke(
         {
             "messages": [HumanMessage(content=prompt)],
@@ -111,12 +119,14 @@ async def run_thread(graph, thread_id: str, prompt: str):
 async def main() -> None:
     api_key = key_validator.check_key()
 
-    # Настраиваем DSPy один раз на весь скрипт
     dspy.configure(lm=dspy.LM(DSPY_MODEL, api_key=api_key))
     classifier = dspy.Predict(TaskClassifierSig)
 
-    # Обычный LLM для tool-calling агента
-    llm = init_chat_model(MODEL, api_key=api_key, timeout=30, max_retries=2)
+    llm = init_chat_model(model=MODEL,
+                          api_key=api_key,
+                          timeout=30,
+                          max_retries=2
+                          )
     luxury_agent = (
         build_graph(llm,
                     classifier,
