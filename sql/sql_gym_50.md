@@ -28,7 +28,12 @@ ORDER BY created_at DESC;
 ```sql
 SELECT DISTINCT country FROM users;
 ```
+
 5. Выведи все активные товары (`is_active = true`) дороже `50`.
+```sql
+SELECT id, is_active FROM products WHERE is_active = 'true';
+ ```
+
 6. Выведи товары из категорий `'books'` или `'audio'`, цена которых находится в диапазоне от `10` до `150` включительно (`BETWEEN`).
 7. Выведи первые `5` самых дорогих товаров (учитывая только `id`, `sku`, `category`, `price`).
 8. Выведи товары с `6` по `10` место по цене (пагинация через `LIMIT` и `OFFSET`).
