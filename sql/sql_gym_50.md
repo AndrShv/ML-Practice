@@ -35,7 +35,18 @@ SELECT id, is_active FROM products WHERE is_active = 'true';
  ```
 
 6. Выведи товары из категорий `'books'` или `'audio'`, цена которых находится в диапазоне от `10` до `150` включительно (`BETWEEN`).
+```sql
+SELECT id, category FROM products
+WHERE category IN('books', 'audio') AND price BETWEEN 20 AND 150;
+```
+
 7. Выведи первые `5` самых дорогих товаров (учитывая только `id`, `sku`, `category`, `price`).
+```sql
+SELECT id, sku, category, price FROM products
+ORDER BY price DESC
+LIMIT 5;
+```
+
 8. Выведи товары с `6` по `10` место по цене (пагинация через `LIMIT` и `OFFSET`).
 9. Выведи пользователей, чей `email` начинается на `'user1'` (`ILIKE`).
 10. Выведи `id`, `status`, `created_at` всех заказов со статусом `'paid'`, созданных за последние `90` дней (`NOW() - INTERVAL '90 days'`).
