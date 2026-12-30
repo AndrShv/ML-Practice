@@ -72,7 +72,7 @@ def build_graph(llm, classifier, role_prompt: str):
         if isinstance(raw_tasks, str):
             raw_tasks = [t.strip() for t in raw_tasks.split(",") if t.strip()]
 
-        if raw_tasks is None or raw_tasks == []:
+        if raw_tasks is None:
             raw_tasks = []
         tasks = []
         for t in dict.fromkeys(raw_tasks):
