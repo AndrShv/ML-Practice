@@ -1,2 +1,1 @@
-SELECT id, category FROM products
-WHERE category IN('books', 'audio') AND price BETWEEN 20 AND 150;
+SELECT id, is_active FROM products WHERE is_active = 'true';
