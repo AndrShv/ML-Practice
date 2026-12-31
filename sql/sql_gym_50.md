@@ -48,9 +48,23 @@ LIMIT 5;
 ```
 
 8. Выведи товары с `6` по `10` место по цене (пагинация через `LIMIT` и `OFFSET`).
-9. Выведи пользователей, чей `email` начинается на `'user1'` (`ILIKE`).
-10. Выведи `id`, `status`, `created_at` всех заказов со статусом `'paid'`, созданных за последние `90` дней (`NOW() - INTERVAL '90 days'`).
+```sql
+SELECT id, sku, category, price FROM products
+ORDER BY price ASC
+LIMIT 5 OFFSET 5;
+```
 
+9. Выведи пользователей, чей `email` начинается на `'user1'` (`ILIKE`).
+```sql
+SELECT email FROM users WHERE email LIKE '%user1%';
+```
+
+10. Выведи `id`, `status`, `created_at` всех заказов со статусом `'paid'`, созданных за последние `90` дней (`NOW() - INTERVAL '90 days'`).
+```sql
+SELECT id, status, created_at FROM orders
+WHERE status LIKE '%paid%' AND created_at >= NOW() - INTERVAL '90 days'
+ORDER BY created_at DESC LIMIT 20;
+```
 ---
 
 ## Блок 2. JOIN — соединение таблиц (10 задач)
