@@ -24,8 +24,9 @@ class TaskClassifierSig(dspy.Signature):
 
 
 dspy.configure(lm=dspy.LM("gemini/gemini-3.5-flash-lite", api_key=key_validator.check_key()))
-clf = dspy.Predict(TaskClassifierSig)
+clf = dspy.ChainOfThought(TaskClassifierSig)
 
-pred = clf(last_message="2 чел, 4 ночи, отель $90, перелёт $250, еда $35/день")
+pred = clf(last_message="Билеты уже есть, посчитай только еду $35/день и отель $90 на 4 ночи, 2 чел")
+print("reasoning:", pred.reasoning)
 print("tasks:", pred.tasks)
 print("result:", pred.result)
