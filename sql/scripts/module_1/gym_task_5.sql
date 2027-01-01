@@ -1,0 +1,1 @@
+SELECT id, is_active FROM products WHERE is_active = 'true';

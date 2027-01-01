@@ -1,0 +1,1 @@
+SELECT DISTINCT category, is_active AS status FROM products WHERE is_active = true ORDER BY category ASC;
